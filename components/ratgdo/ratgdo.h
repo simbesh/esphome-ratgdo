@@ -40,6 +40,9 @@
 #include "observable.h"
 #include "protocol.h"
 #include "ratgdo_state.h"
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+#include "travel_profile.h"
+#endif
 
 // Observable subscriber counts — set by Python codegen via cg.add_define().
 // Missing defines are a build error to catch codegen issues early.
@@ -164,6 +167,16 @@ public:
     observable<DoorActionDelayed, RATGDO_MAX_DOOR_ACTION_DELAYED_SUBSCRIBERS> door_action_delayed { DoorActionDelayed::NO };
 #ifdef RATGDO_USE_ENCODER
     observable<ManuallyOperatedState, RATGDO_MAX_MANUALLY_OPERATED_SUBSCRIBERS> manually_operated_state { ManuallyOperatedState::NO };
+#endif
+
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    bool travel_referenced_ { false };
+    TravelProfile opening_profile_ { };
+    TravelProfile closing_profile_ { };
+    void set_travel_profile(bool opening, const TravelPoint* points, size_t count, float stop_lead_ms)
+    {
+        (opening ? opening_profile_ : closing_profile_) = { points, count, stop_lead_ms };
+    }
 #endif
 
     unsigned long door_start_moving { 0 };

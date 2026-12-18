@@ -5,6 +5,10 @@
 
 Purchase boards at [ratcloud.llc](https://ratcloud.llc).
 
+## Experimental travel profiles
+
+This branch adds optional [opening and closing curves](docs/travel-profile.md) for Security+ 2.0 doors that change speed. The web installer below supplies upstream firmware.
+
 ## Web Installer
 
 Flash the ESPHome based firmware using the [Web Installer](https://ratgdo.github.io/esphome-ratgdo/).

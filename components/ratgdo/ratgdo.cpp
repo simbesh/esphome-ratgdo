@@ -297,6 +297,18 @@ void RATGDOComponent::set_resolved_door_state(const DoorState door_state)
 #endif // PROTOCOL_DRYCONTACT
 #endif
 
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    // A position restored from flash may predate calibration or a manual move.
+    // The stock STOPPED fallback (50%) is also unsuitable for planning a move.
+    if (door_state == DoorState::CLOSED || door_state == DoorState::OPEN) {
+        travel_referenced_ = true;
+    } else if (door_state == DoorState::UNKNOWN
+        || (door_state == DoorState::OPENING && *this->opening_duration == 0)
+        || (door_state == DoorState::CLOSING && *this->closing_duration == 0)) {
+        travel_referenced_ = false;
+    }
+#endif
+
     // opening duration calibration
     if (*this->opening_duration == 0) {
         if (door_state == DoorState::OPENING && prev_door_state == DoorState::CLOSED) {
@@ -556,7 +568,12 @@ void RATGDOComponent::door_position_update()
     if (duration == 0) {
         return;
     }
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    const auto& profile = duration > 0 ? opening_profile_ : closing_profile_;
+    auto position = profile.position_after(this->door_start_position, now - this->door_start_moving, 1000 * std::abs(duration));
+#else
     auto position = this->door_start_position + (now - this->door_start_moving) / (1000 * duration);
+#endif
     ESP_LOG2(TAG, "[%d] Position update: %f", now, position);
     this->door_position = clamp(position, 0.0f, 1.0f);
 }
@@ -957,7 +974,28 @@ void RATGDOComponent::door_move_to_position(float position)
         return;
     }
 
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    const float start = *this->door_position;
+    if (!travel_referenced_ || !(start >= 0 && start <= 1 && position > 0 && position < 1)) {
+        ESP_LOGW(TAG, "Partial travel requires a known start and valid target");
+        return;
+    }
+#ifdef RATGDO_USE_CLOSING_DELAY
+    // The stock stop timer starts at command time, before a delayed close.
+    if (*this->door_action_delayed == DoorActionDelayed::YES || (delta < 0 && *this->closing_delay > 0)) {
+        ESP_LOGW(TAG, "Cannot time a partial move with a delayed close");
+        return;
+    }
+#endif
+    const auto& profile = delta > 0 ? opening_profile_ : closing_profile_;
+    const auto operation_time = profile.stop_after_ms(start, position, 1000 * std::abs(duration));
+    if (!std::isfinite(operation_time) || operation_time < 1) {
+        ESP_LOGW(TAG, "Partial travel too short for configured stop lead");
+        return;
+    }
+#else
     auto operation_time = 1000 * duration * delta;
+#endif
     this->door_move_delta = delta;
     ESP_LOGD(TAG, "Moving to position %.2f in %.1fs", position,
         operation_time / 1000.0);

@@ -1,10 +1,11 @@
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import binary_sensor, sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_TRIGGER_ID
+from esphome.const import CONF_ID, CONF_POSITION, CONF_TIME, CONF_TRIGGER_ID
 from esphome.core import CORE
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 import voluptuous as vol
@@ -166,6 +167,68 @@ CONF_DRY_CONTACT_SENSOR_GROUP = "dry_contact_sensor_group"
 CONF_ENCODER_PIN_A = "encoder_pin_a"
 CONF_ENCODER_PIN_B = "encoder_pin_b"
 CONF_ENCODER_SENSOR = "encoder_sensor"
+CONF_TRAVEL_PROFILE = "travel_profile"
+CONF_OPENING = "opening"
+CONF_CLOSING = "closing"
+CONF_POINTS = "points"
+CONF_STOP_LEAD = "stop_lead"
+TravelPoint = ratgdo_ns.struct("TravelPoint")
+
+
+def _curve_fraction(value):
+    # Keep distinct coordinates distinct when codegen stores them as float32.
+    fraction = cv.percentage(value)
+    if not 0 <= fraction <= 1:
+        raise cv.Invalid("Expected a finite percentage")
+    return round(fraction, 6)
+
+
+def _validate_curve(points, opening):
+    positions = (0, 1) if opening else (1, 0)
+    if points[0][CONF_TIME] != 0 or points[-1][CONF_TIME] != 1:
+        raise cv.Invalid("Time must run from 0% to 100%")
+    if (points[0][CONF_POSITION], points[-1][CONF_POSITION]) != positions:
+        raise cv.Invalid(
+            "Position must run from closed to open for opening and open to closed for closing"
+        )
+    for a, b in pairwise(points):
+        if b[CONF_TIME] <= a[CONF_TIME]:
+            raise cv.Invalid("Time must increase strictly")
+        delta = b[CONF_POSITION] - a[CONF_POSITION]
+        if (delta if opening else -delta) <= 0:
+            raise cv.Invalid("Position must advance strictly in the travel direction")
+    return points
+
+
+def _curve_schema(opening):
+    return cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(TravelPoint),
+            cv.Required(CONF_POINTS): cv.All(
+                cv.ensure_list(
+                    cv.Schema(
+                        {
+                            cv.Required(CONF_TIME): _curve_fraction,
+                            cv.Required(CONF_POSITION): _curve_fraction,
+                        }
+                    )
+                ),
+                cv.Length(min=2, max=64),
+                lambda points: _validate_curve(points, opening),
+            ),
+            cv.Optional(
+                CONF_STOP_LEAD, default="0ms"
+            ): cv.positive_time_period_milliseconds,
+        }
+    )
+
+
+TRAVEL_PROFILE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_OPENING): _curve_schema(True),
+        cv.Required(CONF_CLOSING): _curve_schema(False),
+    }
+)
 
 
 def validate_protocol(config):
@@ -173,6 +236,11 @@ def validate_protocol(config):
     has_open = CONF_DRY_CONTACT_OPEN_SENSOR in config
     has_close = CONF_DRY_CONTACT_CLOSE_SENSOR in config
     has_encoder = CONF_ENCODER_SENSOR in config
+
+    if CONF_TRAVEL_PROFILE in config and (
+        has_encoder or config.get(CONF_PROTOCOL) != PROTOCOL_SECPLUSV2
+    ):
+        raise cv.Invalid("travel_profile requires Security+ 2.0 without an encoder")
 
     if is_dry:
         has_limits = has_open and has_close
@@ -249,6 +317,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_ENCODER_PIN_A): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_ENCODER_PIN_B): pins.internal_gpio_input_pin_schema,
+            cv.Optional(CONF_TRAVEL_PROFILE): TRAVEL_PROFILE_SCHEMA,
             cv.Optional(CONF_ENCODER_SENSOR): cv.use_id(sensor.Sensor),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -270,6 +339,23 @@ async def register_ratgdo_child(var, config):
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    if CONF_TRAVEL_PROFILE in config:
+        cg.add_define("RATGDO_USE_TRAVEL_PROFILE")
+        for direction in (CONF_OPENING, CONF_CLOSING):
+            curve = config[CONF_TRAVEL_PROFILE][direction]
+            points = [
+                cg.ArrayInitializer(p[CONF_TIME], p[CONF_POSITION])
+                for p in curve[CONF_POINTS]
+            ]
+            table = cg.static_const_array(curve[CONF_ID], points)
+            cg.add(
+                var.set_travel_profile(
+                    direction == CONF_OPENING,
+                    table,
+                    len(points),
+                    curve[CONF_STOP_LEAD].total_milliseconds,
+                )
+            )
     pin = await cg.gpio_pin_expression(config[CONF_OUTPUT_GDO])
     cg.add(var.set_output_gdo_pin(pin))
     pin = await cg.gpio_pin_expression(config[CONF_INPUT_GDO])
