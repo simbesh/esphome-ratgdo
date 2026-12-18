@@ -17,6 +17,35 @@ static void check_round_trips(const TravelProfile& curve, float duration_ms, boo
     }
 }
 
+static void check_opening_timer()
+{
+    OpeningTimer timer;
+    assert(timer.stop_after_ms(5094, true) == 5094);
+    timer.begin(1000, true);
+    timer.record_stop(6094);
+    assert(timer.elapsed_ms(6400, 5040, true) == 5040);
+
+    timer.delay_ms = 430;
+    assert(timer.stop_after_ms(5094, true) == 5524);
+    assert(timer.stop_after_ms(2500, false) == 2500);
+    timer.begin(1000, true);
+    assert(timer.elapsed_ms(3000, 1600, true) == 1600); // manual stop
+    timer.record_stop(6529); // callback ran 5 ms late
+    assert(timer.elapsed_ms(6800, 5400, false) == 5400);
+    assert(timer.elapsed_ms(6800, 5400, true) == 5099);
+    assert(timer.elapsed_ms(9000, 7600, true) == 7600);
+    timer.reset();
+    assert(timer.elapsed_ms(6800, 5400, true) == 5400);
+
+    timer.begin(9000, false); // restart or closing
+    timer.record_stop(11500);
+    assert(timer.elapsed_ms(11600, 2440, true) == 2440);
+
+    timer.begin(UINT32_MAX - 999, true);
+    timer.record_stop(4524);
+    assert(timer.elapsed_ms(4824, 5444, true) == 5094);
+}
+
 int main()
 {
     // Synthetic soft start and soft close with different breakpoints.
@@ -32,6 +61,7 @@ int main()
     assert(closing.stop_after_ms(.201f, .2f, 15000) < 0);
     assert(opening.position_after(.25f, 30000, 20000) == 1);
     assert(closing.position_after(.75f, 30000, 15000) == 0);
+    check_opening_timer();
     check_round_trips(opening, 20000, true);
     check_round_trips(closing, 15000, false);
 }

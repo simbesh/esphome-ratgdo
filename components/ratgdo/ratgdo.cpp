@@ -376,7 +376,7 @@ void RATGDOComponent::set_resolved_door_state(const DoorState door_state)
 #ifdef RATGDO_USE_ENCODER
         if (encoder_sensor_ == nullptr)
 #endif
-            this->door_position_update();
+            this->door_position_update(true);
         if (*this->door_position == DOOR_POSITION_UNKNOWN) {
             this->door_position = 0.5; // best guess
         }
@@ -557,7 +557,7 @@ void RATGDOComponent::schedule_door_position_sync(float update_period)
         });
 }
 
-void RATGDOComponent::door_position_update()
+void RATGDOComponent::door_position_update([[maybe_unused]] bool stopped)
 {
     if (this->door_start_moving == 0 || this->door_start_position == DOOR_POSITION_UNKNOWN || this->door_move_delta == DOOR_DELTA_UNKNOWN) {
         return;
@@ -570,7 +570,10 @@ void RATGDOComponent::door_position_update()
     }
 #ifdef RATGDO_USE_TRAVEL_PROFILE
     const auto& profile = duration > 0 ? opening_profile_ : closing_profile_;
-    auto position = profile.position_after(this->door_start_position, now - this->door_start_moving, 1000 * std::abs(duration));
+    uint32_t elapsed = now - this->door_start_moving;
+    if (duration > 0)
+        elapsed = opening_timer_.elapsed_ms(now, elapsed, stopped);
+    auto position = profile.position_after(this->door_start_position, elapsed, 1000 * std::abs(duration));
 #else
     auto position = this->door_start_position + (now - this->door_start_moving) / (1000 * duration);
 #endif
@@ -988,8 +991,10 @@ void RATGDOComponent::door_move_to_position(float position)
     }
 #endif
     const auto& profile = delta > 0 ? opening_profile_ : closing_profile_;
-    const auto operation_time = profile.stop_after_ms(start, position, 1000 * std::abs(duration));
-    if (!std::isfinite(operation_time) || operation_time < 1) {
+    const bool from_closed = delta > 0 && start == 0 && *this->door_state == DoorState::CLOSED;
+    const auto travel_ms = profile.stop_after_ms(start, position, 1000 * std::abs(duration));
+    const auto operation_time = opening_timer_.stop_after_ms(travel_ms, from_closed);
+    if (!std::isfinite(travel_ms) || travel_ms < 1) {
         ESP_LOGW(TAG, "Partial travel too short for configured stop lead");
         return;
     }
@@ -1007,10 +1012,19 @@ void RATGDOComponent::door_move_to_position(float position)
     enc_intended_dir_ = (delta > 0) ? 1 : -1;
 #endif
     this->door_action(delta > 0 ? DoorAction::OPEN : DoorAction::CLOSE);
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    opening_timer_.begin(millis(), from_closed);
+#endif
     this->set_timeout(TIMEOUT_MOVE_TO_POSITION, operation_time,
         [this] {
 #ifdef RATGDO_USE_ENCODER
             flags_.enc_position_stop_pending = true;
+#endif
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+            if (*this->door_state == DoorState::OPENING)
+                opening_timer_.record_stop(millis());
+            else
+                opening_timer_.reset();
 #endif
             this->door_action(DoorAction::STOP);
         });
@@ -1018,6 +1032,9 @@ void RATGDOComponent::door_move_to_position(float position)
 
 void RATGDOComponent::cancel_position_sync_callbacks()
 {
+#ifdef RATGDO_USE_TRAVEL_PROFILE
+    opening_timer_.reset();
+#endif
     if (this->door_start_moving != 0) {
         ESP_LOGD(TAG, "Cancelling position callbacks");
         this->cancel_timeout(TIMEOUT_MOVE_TO_POSITION);

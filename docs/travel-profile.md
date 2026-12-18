@@ -46,6 +46,14 @@ esphome compile .esphome/local/profile.yaml
 
 Both curves require 2 to 64 points. Time increases from 0% to 100%. Position increases when opening and decreases when closing. Adjacent points must differ on both axes. Omit `travel_profile` to restore stock behaviour.
 
+## Correct a repeatable shortfall from closed
+
+When partial openings consistently stop short, compare the curve time at the requested height with the curve time at the measured height. Use the difference as an estimate of the extra command time needed. Check several heights from fully closed. Leave the full travel duration unchanged.
+
+Set `opening_start_delay` under `travel_profile` alongside `opening` and `closing`. It defaults to zero and accepts up to 5 seconds. It extends the STOP timer only for partial openings from a reported CLOSED state. Full opening, closing and restarts from intermediate positions retain their original timers.
+
+With the correction enabled, a STOPPED report within one second of the scheduled STOP uses the actual interval between command dispatches minus the delay to estimate final clearance. Set the opening stop lead to zero when fitting this net correction from tape readings. Movement updates, earlier manual stops and late replies still use the motion report clock. The resulting position is an estimate, even when it matches the requested percentage.
+
 ## What to verify before relying on a profile
 
 - The stop timer uses the difference between the two positions' time coordinates, scaled by the full duration for that direction. The position estimate uses the inverse calculation from the motion state report. Full open and full close still use the opener's normal commands.

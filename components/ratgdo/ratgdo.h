@@ -171,6 +171,8 @@ public:
 
 #ifdef RATGDO_USE_TRAVEL_PROFILE
     bool travel_referenced_ { false };
+    OpeningTimer opening_timer_ { };
+    void set_opening_start_delay(uint32_t delay_ms) { opening_timer_.delay_ms = delay_ms; }
     TravelProfile opening_profile_ { };
     TravelProfile closing_profile_ { };
     void set_travel_profile(bool opening, const TravelPoint* points, size_t count, float stop_lead_ms)
@@ -261,7 +263,7 @@ public:
     void set_closing_delay(uint32_t delay) { this->closing_delay = delay; }
 #endif
     void schedule_door_position_sync(float update_period = 500);
-    void door_position_update();
+    void door_position_update(bool stopped = false);
     void cancel_position_sync_callbacks();
 #ifdef RATGDO_USE_DISTANCE_SENSOR
     void set_target_distance_measurement(int16_t distance);

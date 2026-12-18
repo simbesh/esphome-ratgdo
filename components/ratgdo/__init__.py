@@ -172,6 +172,7 @@ CONF_OPENING = "opening"
 CONF_CLOSING = "closing"
 CONF_POINTS = "points"
 CONF_STOP_LEAD = "stop_lead"
+CONF_OPENING_START_DELAY = "opening_start_delay"
 TravelPoint = ratgdo_ns.struct("TravelPoint")
 
 
@@ -225,6 +226,10 @@ def _curve_schema(opening):
 
 TRAVEL_PROFILE_SCHEMA = cv.Schema(
     {
+        cv.Optional(CONF_OPENING_START_DELAY, default="0ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(max=cv.TimePeriod(milliseconds=5000)),
+        ),
         cv.Required(CONF_OPENING): _curve_schema(True),
         cv.Required(CONF_CLOSING): _curve_schema(False),
     }
@@ -341,6 +346,8 @@ async def to_code(config):
     await cg.register_component(var, config)
     if CONF_TRAVEL_PROFILE in config:
         cg.add_define("RATGDO_USE_TRAVEL_PROFILE")
+        delay = config[CONF_TRAVEL_PROFILE][CONF_OPENING_START_DELAY]
+        cg.add(var.set_opening_start_delay(delay.total_milliseconds))
         for direction in (CONF_OPENING, CONF_CLOSING):
             curve = config[CONF_TRAVEL_PROFILE][direction]
             points = [

@@ -38,6 +38,15 @@ def test_profile():
     assert parsed["opening"]["points"][1] == {"time": 0.25, "position": 0.1}
     assert parsed["opening"]["stop_lead"].total_milliseconds == 0
     assert parsed["closing"]["stop_lead"].total_milliseconds == 120
+    assert parsed["opening_start_delay"].total_milliseconds == 0
+
+
+def test_opening_start_delay():
+    parsed = TRAVEL_PROFILE_SCHEMA({**profile(), "opening_start_delay": "430ms"})
+    assert parsed["opening_start_delay"].total_milliseconds == 430
+    for invalid in ("-1ms", "5001ms"):
+        with pytest.raises(cv.Invalid):
+            TRAVEL_PROFILE_SCHEMA({**profile(), "opening_start_delay": invalid})
 
 
 @pytest.mark.parametrize(
